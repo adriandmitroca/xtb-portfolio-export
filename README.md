@@ -26,6 +26,8 @@ pull your own numbers anymore. This gets them back.
 - **Positions** — with P&L, average cost, and each purchase lot (its date, size and result).
 - **IKE, IKZE and single-buy accounts**, kept separate.
 - **Investment plans**, with each holding's allocation, value and return.
+- **Dividends** (JSON) — the full history of payouts and withholding tax for every
+  account, including instruments you no longer hold.
 - **Balances and a portfolio summary**: holdings plus free cash, per account and overall.
 - **Value over time**: one snapshot per day, saved locally, exportable as CSV.
 
@@ -38,7 +40,7 @@ history. The interface is English and Polish, and follows your browser language.
 2. **Load unpacked**, and pick the `extension/` folder.
 3. Open [xstation5.xtb.com](https://xstation5.xtb.com/) and sign in as usual.
 4. Click the toolbar icon, then **Capture portfolio**. It walks through every
-   account for you (about 15 seconds).
+   account for you (about 25 seconds).
 5. Download the format you want.
 
 The popup is the whole interface: total value, P&L, a per-account breakdown, and
@@ -71,16 +73,15 @@ extension/
 ```
 
 The mappers check a few invariants: P&L equals value minus cost, equity equals
-market value plus free cash, plan total equals the sum of the plans. If XTB
+market value plus free cash, plan total equals the sum of the plans, cash
+operations add up to the total xStation shows. If XTB
 renumbers a protobuf field, the broken invariant shows a warning in the popup
 instead of a silently wrong export.
 
 ### Not captured yet
 
-Closed positions, cash operations and dividends are also on ipax gRPC
-(`PortfolioClosedPositionService`, `PortfolioCashOperationService`), but the
-terminal that requests them runs in a cross-origin iframe (`xcontainer.xtb.com`)
-the extension doesn't inject into yet. See [BACKLOG.md](BACKLOG.md). XTB's own
+Closed positions. They come from the same ipax API
+(`PortfolioClosedPositionService`); see [BACKLOG.md](BACKLOG.md). XTB's own
 terminal has a native Export for this data in the meantime.
 
 ## Build & release

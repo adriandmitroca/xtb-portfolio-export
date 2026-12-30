@@ -1,6 +1,6 @@
 # Privacy Policy — Portfolio Export for XTB
 
-_Last updated: 2026-07-27_
+_Last updated: 2026-12-30_
 
 This is an unofficial browser extension, not affiliated with or endorsed by
 X-Trade Brokers (XTB). It lets you export your own portfolio from the xStation
@@ -13,8 +13,12 @@ server, makes no network calls of its own, and sends your data nowhere.
 
 While you are signed in to `https://xstation5.xtb.com/`, the extension reads the
 portfolio data the page already loads over XTB's own API (`ipax.xtb.com`,
-gRPC-Web): open positions, account balances, IKE/IKZE holdings, and investment
-plans.
+gRPC-Web): open positions, account balances, IKE/IKZE holdings, investment
+plans, and cash operations. Of the cash operations, only dividends and the taxes
+and fees on them are kept.
+
+To load the full dividend history, **Capture portfolio** opens the History view
+in xStation, picks the whole date range and pages through the list.
 
 To label each capture with the right account (IKE, IKZE, or main), it reads one
 thing from the request's session token — the account-number claim — in memory.

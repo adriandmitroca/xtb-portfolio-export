@@ -213,6 +213,51 @@
     return { equity, marketValue, pl: money(b.f2), freeFunds, currency: b.f6 };
   }
 
+  const DIVIDEND_TYPE = {
+    9: 'dividend',
+    35: 'withholding_tax',
+    36: 'dividend_equivalent',
+    54: 'issuance_fee',
+    55: 'dividend_confirmation_fee',
+    95: 'foreign_dividend_pl_market',
+    96: 'foreign_dividend_pl_market_tax',
+  };
+  const GROSS_TYPES = [9, 36, 95];
+  const TAX_TYPES = [35, 96];
+  const SOURCE_BUCKET = { 1: 'My Transactions', 2: 'Investment Plans', 5: 'IKE', 6: 'IKZE' };
+  const isDividend = (op) => op.f7 in DIVIDEND_TYPE;
+  const warsawDay = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
+
+  function mapDividends(ops, retirement) {
+    return ops
+      .filter(isDividend)
+      .sort((a, b) => a.f9 - b.f9 || a.f1 - b.f1)
+      .map((op) => {
+        const bucket = SOURCE_BUCKET[op.f11] || 'source' + op.f11;
+        const ret = (retirement || []).find((r) => r.bucket === bucket);
+        const accountNo = op.f11 === 1 ? op.viewedAccountNo : ret && ret.accountId;
+        const net = money(op.f8);
+        const symbol = typeof op.f3 === 'string' ? op.f3.split(',')[0] : null;
+        if (!SOURCE_BUCKET[op.f11]) warn('dividends: unknown account source ' + op.f11);
+        if (!symbol || typeof op.f2 !== 'string' || typeof op.f10 !== 'string' || !(op.f9 > 1e12))
+          warn('dividends: unexpected field type - schema may have changed');
+        return {
+          id: String(op.f12 || op.f1),
+          type: DIVIDEND_TYPE[op.f7],
+          accountNo: accountNo ? String(accountNo) : null,
+          bucket,
+          symbol,
+          name: op.f2,
+          paidOn: warsawDay(op.f9),
+          gross: GROSS_TYPES.includes(op.f7) ? net : null,
+          tax: TAX_TYPES.includes(op.f7) ? net : null,
+          net,
+          currency: op.f6,
+          comment: op.f10,
+        };
+      });
+  }
+
   window.__XTB_MAP = {
     signed,
     money,
@@ -224,6 +269,9 @@
     mapPositions,
     mapSavings,
     mapBalance,
+    isDividend,
+    mapDividends,
+    warn,
     resetWarnings() {
       warnings = [];
     },
@@ -235,6 +283,8 @@
       if (/SubscribePortfolioPositionGroups/.test(method)) return 'positions';
       if (/SubscribeInvestmentPlans/.test(method)) return 'savings';
       if (/GetAccountBalance/.test(method)) return 'balance';
+      if (/GetCashOperationsNetProfit/.test(method)) return 'cashTotal';
+      if (/GetCashOperations/.test(method)) return 'cashOperations';
       return 'other';
     },
   };

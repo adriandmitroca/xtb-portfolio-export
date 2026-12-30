@@ -19,7 +19,7 @@
   // Only these methods are teed/decoded. Everything else (esp. the high-rate
   // InstrumentQuoteService quote stream) is left completely untouched — teeing
   // and decoding that stream is what froze the page.
-  const ALLOW = /(SubscribePortfolioPositionGroups|GetAccountBalance|SubscribeInvestmentPlans|GetRetirementAccounts)/;
+  const ALLOW = /(SubscribePortfolioPositionGroups|GetAccountBalance|SubscribeInvestmentPlans|GetRetirementAccounts|GetCashOperations)/;
 
   function methodName(url) {
     const path = url.split('/').slice(3).join('/');
@@ -64,10 +64,20 @@
     return null;
   }
 
-  function post(method, decoded, account) {
+  async function requestMessage(method, input) {
+    if (!/GetCashOperations/.test(method)) return null;
+    try {
+      const body = new Uint8Array(await input.clone().arrayBuffer());
+      return D().decode(D().dataFrames(body)[0].payload);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function post(method, decoded, account, request) {
     try {
       window.postMessage(
-        { source: 'xtb-export', kind: 'capture', method, decoded, account },
+        { source: 'xtb-export', kind: 'capture', method, decoded, account, request },
         window.location.origin
       );
     } catch (e) {
@@ -78,12 +88,13 @@
   const origFetch = window.fetch;
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input && input.url;
-    const p = origFetch.apply(this, arguments);
-    if (!url || url.indexOf(HOST) === -1) return p;
+    if (!url || url.indexOf(HOST) === -1) return origFetch.apply(this, arguments);
     const method = methodName(url);
-    if (!ALLOW.test(method)) return p; // leave everything else fully alone
+    if (!ALLOW.test(method)) return origFetch.apply(this, arguments); // leave everything else fully alone
 
     const account = tokenAccount(init, input) || localAccount();
+    const requestPromise = requestMessage(method, input);
+    const p = origFetch.apply(this, arguments);
     if (account) (window.__XTB_DEBUG_ACN || (window.__XTB_DEBUG_ACN = {}))[method] = account.accountNo;
 
     return p.then((res) => {
@@ -92,6 +103,7 @@
         const [a, b] = res.body.tee();
         const dec = D();
         (async () => {
+          const request = await requestPromise;
           const reader = b.getReader();
           let buf = new Uint8Array(0);
           let off = 0;
@@ -127,7 +139,7 @@
                 off = 0;
               }
               if (changed) {
-                post(method, decoded, account);
+                post(method, decoded, account, request);
                 (window.__XTB_DEBUG || (window.__XTB_DEBUG = {}))[method] = decoded;
               }
             }
