@@ -173,6 +173,40 @@ const savV2 = (plans, total, pl) => ({ f1: { f1: { f1: plans, f2: { f1: amt(pl),
   eq(r[0].accountId, 50000001, 'IKE account id');
 }
 
+{
+  const op = (id, type, amount, source, at, comment) => ({ f1: id, f2: 'Test Inc', f3: 'TEST.US, Test Inc - class A', f6: 'PLN', f7: type, f8: amount, f9: at, f10: comment, f11: source, f12: id, viewedAccountNo: '50000000' });
+  const retirement = [{ bucket: 'IKE', accountId: 50000001 }];
+  const wire = cat(vfield(1, 900002), strField(2, 'Test Inc'), strField(3, 'TEST.US, Test Inc - class A'), strField(6, 'PLN'), vfield(7, 35), vfield(8, -150), vfield(9, 1767222000000), strField(10, 'TEST.US USD WHT 15%'), vfield(11, 1), vfield(12, 900002));
+  const tax = { ...DEC.decode(Uint8Array.from(lenDelim(1, wire))).f1, viewedAccountNo: '50000000' };
+
+  MAP.resetWarnings();
+  const rows = MAP.mapDividends(
+    [op(900003, 9, 700, 5, 1767312000000, 'TEST.US USD 0.5/ SHR'), tax, op(900001, 9, 1000, 1, 1767221999000, 'TEST.US USD 0.5/ SHR'), op(900004, 51, 999, 1, 1767312000000, 'Interest'), op(900005, 9, 300, 2, 1767400000000, 'TEST.US USD 0.5/ SHR')],
+    retirement
+  );
+  eq(rows.map((r) => r.id).join(), '900001,900002,900003,900005', 'dividends sorted by time, other operations dropped');
+  eq(rows[0].type, 'dividend', 'dividend type');
+  eq(rows[0].paidOn, '2025-12-31', 'dividend date before Warsaw midnight');
+  eq(rows[1].paidOn, '2026-01-01', 'dividend date uses the Warsaw day');
+  eq(rows[0].symbol, 'TEST.US', 'dividend symbol');
+  near(rows[0].gross, 10.0, 'dividend gross');
+  eq(rows[0].tax, null, 'dividend row carries no tax');
+  eq(rows[1].type, 'withholding_tax', 'withholding tax is its own row');
+  eq(rows[1].gross, null, 'tax row carries no gross');
+  near(rows[1].tax, -1.5, 'withholding tax is negative');
+  near(rows[1].net, -1.5, 'tax row net');
+  eq(rows[0].accountNo, '50000000', 'My Transactions account number');
+  eq(rows[2].bucket + rows[2].accountNo, 'IKE50000001', 'IKE bucket and account number');
+  eq(rows[3].bucket, 'Investment Plans', 'plans bucket');
+  eq(rows[3].accountNo, null, 'plan account number is unknown');
+  eq(MAP.getWarnings().length, 0, 'known dividends raise no warning');
+
+  MAP.mapDividends([op(900006, 9, 100, 99, 1767312000000, 'x')], retirement);
+  ok(MAP.getWarnings().some((w) => /source 99/.test(w)), 'warns on an unknown account source');
+  eq(MAP.match('v1.PortfolioCashOperationService/GetCashOperationsNetProfit'), 'cashTotal', 'cash total routes');
+  eq(MAP.match('v1.PortfolioCashOperationService/GetCashOperations'), 'cashOperations', 'cash operations route');
+}
+
 // ---- report --------------------------------------------------------------
 if (fails.length) {
   console.error(`\n${fails.length} FAILED:`);
