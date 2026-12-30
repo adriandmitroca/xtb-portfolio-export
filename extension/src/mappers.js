@@ -88,23 +88,45 @@
 
   // ---- Positions ---------------------------------------------------------
   // Each group: g.f2.f1.f1 = instrument, g.f2.f3 = per-symbol aggregate.
-  function mapPositions(frames) {
-    let best = null;
-    let n = -1;
-    for (const f of frames) {
-      const c = Array.isArray(f.f2) ? f.f2.length : f.f2 ? 1 : 0;
-      if (c > n) {
-        n = c;
-        best = f;
+  const EVENT_CLOSE = 3;
+  const lotId = (l) => String(l.f1 || l.f4);
+
+  function mergeGroups(frames) {
+    const groups = new Map();
+    for (const frame of frames) {
+      const closing = frame.f1 === EVENT_CLOSE;
+      for (const g of arr(frame.f2)) {
+        const id = JSON.stringify(g.f1 || g.f2.f1.f1.f1);
+        const old = groups.get(id);
+        if (!g.f2 || !old) {
+          if (closing) groups.delete(id);
+          else groups.set(id, g);
+          continue;
+        }
+        const aggregate = g.f2.f3 || old.f2.f3;
+        const oldLots = new Map(arr(old.f2.f2).map((l) => [lotId(l), l]));
+        const lots = arr(g.f2.f2).map((l) => ({ ...oldLots.get(lotId(l)), ...l }));
+        const sent = new Set(lots.map(lotId));
+        const kept = [...oldLots.values()].filter((l) => !sent.has(lotId(l)));
+        if (!closing) groups.set(id, { ...old, f2: { ...old.f2, ...g.f2, f2: [...lots, ...kept] } });
+        else if (!aggregate.f2 && !decimal(aggregate.f1)) groups.delete(id);
+        else groups.set(id, { ...old, f2: { ...old.f2, f2: kept, f3: aggregate } });
       }
     }
-    if (!best || !best.f2) return [];
-    const groups = arr(best.f2);
+    return [...groups.values()];
+  }
+
+  function mapPositions(frames) {
+    const groups = mergeGroups(frames);
+    if (groups.some((g) => g.f3 || g.f4 || g.f5)) warn('positions: CFD, option and crypto positions are not exported');
     const rows = [];
     for (const g of groups) {
       const inst = g.f2 && g.f2.f1 && g.f2.f1.f1;
       const agg = g.f2 && g.f2.f3;
-      if (!inst || !agg) continue;
+      if (!inst || !agg) {
+        if (g.f2) warn('positions: a position arrived without its instrument or value');
+        continue;
+      }
       const volume = round(decimal(agg.f1), 6);
       const marketValue = money(agg.f2);
       const cost = money(agg.f8);
@@ -225,27 +247,32 @@
   const GROSS_TYPES = [9, 36, 95];
   const TAX_TYPES = [35, 96];
   const SOURCE_BUCKET = { 1: 'My Transactions', 2: 'Investment Plans', 5: 'IKE', 6: 'IKZE' };
-  const isDividend = (op) => op.f7 in DIVIDEND_TYPE;
   const warsawDay = (ms) => new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
+
+  function sourceAccount(source, viewedAccountNo, retirement) {
+    const bucket = SOURCE_BUCKET[source] || 'source' + source;
+    if (!SOURCE_BUCKET[source]) warn('history: unknown account source ' + source);
+    const ret = (retirement || []).find((r) => r.bucket === bucket);
+    const accountNo = source === 1 ? viewedAccountNo : ret && ret.accountId;
+    return { accountNo: accountNo ? String(accountNo) : null, bucket };
+  }
+
+  const operationSymbol = (op) => (typeof op.f3 === 'string' && op.f3 ? op.f3.split(',')[0] : null);
+  const byTime = (field) => (a, b) => a[field] - b[field] || a.f1 - b.f1;
 
   function mapDividends(ops, retirement) {
     return ops
-      .filter(isDividend)
-      .sort((a, b) => a.f9 - b.f9 || a.f1 - b.f1)
+      .filter((op) => op.f7 in DIVIDEND_TYPE)
+      .sort(byTime('f9'))
       .map((op) => {
-        const bucket = SOURCE_BUCKET[op.f11] || 'source' + op.f11;
-        const ret = (retirement || []).find((r) => r.bucket === bucket);
-        const accountNo = op.f11 === 1 ? op.viewedAccountNo : ret && ret.accountId;
         const net = money(op.f8);
-        const symbol = typeof op.f3 === 'string' ? op.f3.split(',')[0] : null;
-        if (!SOURCE_BUCKET[op.f11]) warn('dividends: unknown account source ' + op.f11);
+        const symbol = operationSymbol(op);
         if (!symbol || typeof op.f2 !== 'string' || typeof op.f10 !== 'string' || !(op.f9 > 1e12))
           warn('dividends: unexpected field type - schema may have changed');
         return {
           id: String(op.f12 || op.f1),
           type: DIVIDEND_TYPE[op.f7],
-          accountNo: accountNo ? String(accountNo) : null,
-          bucket,
+          ...sourceAccount(op.f11, op.viewedAccountNo, retirement),
           symbol,
           name: op.f2,
           paidOn: warsawDay(op.f9),
@@ -256,6 +283,68 @@
           comment: op.f10,
         };
       });
+  }
+
+  function mapCashOperations(ops, retirement) {
+    return ops
+      .slice()
+      .sort(byTime('f9'))
+      .map((op) => ({
+        id: String(op.f12 || op.f1),
+        type: window.__XTB_CASH_TYPES[op.f7] || 'type' + op.f7,
+        ...sourceAccount(op.f11, op.viewedAccountNo, retirement),
+        symbol: operationSymbol(op),
+        date: warsawDay(op.f9),
+        amount: money(op.f8),
+        currency: op.f6,
+      }));
+  }
+
+  function mapClosedPositions(trades, retirement) {
+    return trades
+      .slice()
+      .sort(byTime('f15'))
+      .map((t) => {
+        const cash = t.f26 || t.f32 || {};
+        const cfd = t.f27 || {};
+        return {
+          id: String(t.f1),
+          positionId: String(t.f2),
+          ...sourceAccount(t.f17, t.viewedAccountNo, retirement),
+          symbol: t.f28 || (typeof t.f5 === 'string' ? t.f5.split(',')[0] : null),
+          name: t.f4,
+          side: { 1: 'buy', 2: 'sell' }[t.f8] || null,
+          volume: round(decimal(t.f12), 6),
+          openTime: iso(t.f13),
+          openPrice: t.f14,
+          closeTime: iso(t.f15),
+          closePrice: t.f16,
+          openValue: cash.f1 == null ? null : money(cash.f1),
+          closeValue: cash.f2 == null ? null : money(cash.f2),
+          grossPL: money(t.f10),
+          netPL: money(t.f20),
+          commission: money(t.f18),
+          swap: money(cfd.f3),
+          currency: t.f11,
+        };
+      });
+  }
+
+  const SUMMARY_BUCKET = { 1: 'My Transactions', 2: 'Investment Plans', 3: 'IKE', 4: 'IKZE' };
+
+  function mapPersonSummary(frame) {
+    return arr(frame && frame.f1).map((a) => {
+      const equity = money(a.f10 && a.f10.f1);
+      const freeFunds = money(a.f4);
+      const values = {};
+      for (const v of arr(a.f11)) if (money(v.f1)) values[SUMMARY_BUCKET[v.f3] || 'type' + v.f3] = money(v.f1);
+      return {
+        accountNo: String(a.f1),
+        currency: a.f8,
+        values,
+        balance: { equity, marketValue: round(equity - freeFunds), pl: money(a.f10 && a.f10.f2), freeFunds, currency: a.f8 },
+      };
+    });
   }
 
   window.__XTB_MAP = {
@@ -269,8 +358,12 @@
     mapPositions,
     mapSavings,
     mapBalance,
-    isDividend,
+    mergeGroups,
+    isDividend: (op) => op.f7 in DIVIDEND_TYPE,
     mapDividends,
+    mapCashOperations,
+    mapClosedPositions,
+    mapPersonSummary,
     warn,
     resetWarnings() {
       warnings = [];
@@ -283,8 +376,11 @@
       if (/SubscribePortfolioPositionGroups/.test(method)) return 'positions';
       if (/SubscribeInvestmentPlans/.test(method)) return 'savings';
       if (/GetAccountBalance/.test(method)) return 'balance';
+      if (/SubscribePersonSummary/.test(method)) return 'person';
       if (/GetCashOperationsNetProfit/.test(method)) return 'cashTotal';
-      if (/GetCashOperations/.test(method)) return 'cashOperations';
+      if (/GetCashOperations/.test(method)) return 'cashPage';
+      if (/GetClosedPositionsNetProfit/.test(method)) return 'closedTotal';
+      if (/GetClosedPositions/.test(method)) return 'closedPage';
       return 'other';
     },
   };

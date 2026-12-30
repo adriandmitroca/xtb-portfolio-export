@@ -52,10 +52,12 @@ Default: **English**. Add **Polish** as a second locale for the PL fields above/
   • IKE, IKZE and single-buy accounts, kept separate
   • Investment Plans, with each holding's allocation, value and return
   • A summary per account and for the whole portfolio (holdings plus free cash)
+  • Every dividend and withholding tax since the account was opened
+  • Cash operations and closed positions, for the whole history
   • Portfolio value day by day, which you can export as CSV
 
-  You can download a full JSON report, or CSV files for positions, plans and
-  history. The interface is English and Polish, and follows your browser language.
+  You can download a full JSON report, or CSV files for positions, plans,
+  history, dividends, cash operations and closed positions. The interface is English and Polish, and follows your browser language.
 
   It runs entirely in your browser. There are no servers and no network calls.
   Your session token is never stored or sent anywhere; the extension only reads
@@ -81,9 +83,12 @@ Default: **English**. Add **Polish** as a second locale for the PL fields above/
   • Konta IKE, IKZE i zwykłe zakupy, trzymane osobno
   • Plany Inwestycyjne z alokacją, wartością i wynikiem każdego składnika
   • Podsumowanie per konto i dla całego portfela (pozycje plus wolne środki)
+  • Każda dywidenda i podatek u źródła od otwarcia rachunku
+  • Operacje gotówkowe i zamknięte pozycje z całej historii
   • Wartość portfela dzień po dniu, do eksportu jako CSV
 
-  Możesz pobrać pełny raport JSON albo pliki CSV dla pozycji, planów i historii.
+  Możesz pobrać pełny raport JSON albo pliki CSV: pozycje, plany, historia, dywidendy,
+  operacje gotówkowe i zamknięte pozycje.
   Interfejs jest po polsku i angielsku, zależnie od języka przeglądarki.
 
   Działa w całości w Twojej przeglądarce. Bez serwerów i bez połączeń sieciowych.

@@ -14,7 +14,7 @@ function loadWindow(files) {
 }
 
 const root = path.join(__dirname, '..', 'extension', 'src');
-const win = loadWindow([path.join(root, 'decode.js'), path.join(root, 'mappers.js')]);
+const win = loadWindow([path.join(root, 'decode.js'), path.join(root, 'cash-types.js'), path.join(root, 'mappers.js')]);
 const DEC = win.__XTB_DECODE;
 const MAP = win.__XTB_MAP;
 
@@ -204,9 +204,66 @@ const savV2 = (plans, total, pl) => ({ f1: { f1: { f1: plans, f2: { f1: amt(pl),
   MAP.mapDividends([op(900006, 9, 100, 99, 1767312000000, 'x')], retirement);
   ok(MAP.getWarnings().some((w) => /source 99/.test(w)), 'warns on an unknown account source');
   eq(MAP.match('v1.PortfolioCashOperationService/GetCashOperationsNetProfit'), 'cashTotal', 'cash total routes');
-  eq(MAP.match('v1.PortfolioCashOperationService/GetCashOperations'), 'cashOperations', 'cash operations route');
+  eq(MAP.match('v1.PortfolioCashOperationService/GetCashOperations'), 'cashPage', 'cash operations route');
 }
 
+{
+  const group = (id, extra, lots, agg) => ({ f1: { f1: { f1: id } }, f2: { ...extra, f2: lots, f3: agg } });
+  const instrument = (id, symbol) => ({ f1: { f1: { f1: id, f2: symbol, f3: symbol, f4: symbol, f8: 'PLN' } } });
+  const lot = (id, value, pl) => ({ f1: id, f2: { f1: pl, f2: 10, f5: value } });
+  const detail = (volume) => ({ f3: { f1: { f1: volume, f2: 0 }, f10: 1700000000000 } });
+  const agg = (volume, value, pl) => ({ f1: { f1: volume, f2: 0 }, f2: value, f3: pl, f8: value - pl });
+  const first = { f1: 2, f2: [group(1, instrument(1, 'AAA'), [{ ...lot(11, 40000, 4000), ...detail(4) }, { ...lot(12, 60000, 6000), ...detail(6) }], agg(10, 100000, 10000)), group(2, instrument(2, 'BBB'), { ...lot(21, 5000, 0), ...detail(1) }, agg(1, 5000, 0))] };
+  const priceTick = { f1: 2, f2: group(1, {}, lot(11, 44000, 8000), agg(10, 104000, 14000)) };
+  const buy = { f1: 2, f2: group(3, instrument(3, 'CCC'), { ...lot(31, 7000, 0), ...detail(7) }, agg(7, 7000, 0)) };
+  const partialClose = { f1: 3, f2: group(1, {}, { f1: 12 }, agg(4, 44000, 8000)) };
+  const fullClose = { f1: 3, f2: group(2, {}, { f1: 21 }, {}) };
+
+  MAP.resetWarnings();
+  const ticked = MAP.mapPositions([first, priceTick]);
+  eq(ticked.length, 2, 'price tick keeps every position');
+  eq(ticked[0].symbol, 'AAA', 'price tick without an instrument keeps the old one');
+  near(ticked[0].marketValue, 1040, 'price tick updates the value');
+  eq(ticked[0].lots.length, 2, 'price tick keeps lots it does not mention');
+  near(ticked[0].lots[0].volume, 4, 'price tick keeps lot details');
+  near(ticked[0].lots[0].marketValue, 440, 'price tick updates the lot value');
+
+  const after = MAP.mapPositions([{ f2: MAP.mergeGroups([first, priceTick, buy]) }, partialClose, fullClose]);
+  eq(after.map((p) => p.symbol).join(), 'AAA,CCC', 'new buy is added and a fully closed position is dropped');
+  near(after[0].volume, 4, 'partial close updates the volume');
+  eq(after[0].lots.length, 1, 'partial close removes the closed lot');
+  eq(MAP.getWarnings().length, 0, 'merging events raises no warning');
+
+  MAP.mapPositions([{ f2: [{ f1: { f2: { f1: 5 } }, f3: { f1: {} } }] }]);
+  ok(MAP.getWarnings().some((w) => /CFD/.test(w)), 'warns that CFD positions are not exported');
+}
+
+{
+  for (const name of ['\u017babka', '\u015anie\u017cka', 'Soci\u00e9t\u00e9', 'L\u2019Or\u00e9al'])
+    eq(DEC.decode(Uint8Array.from(strField(3, name))).f3, name, 'decodes ' + name);
+}
+
+{
+  MAP.resetWarnings();
+  const cash = MAP.mapCashOperations([{ f1: 2, f6: 'PLN', f7: 1, f8: 50000, f9: 1767312000000, f10: 'secret payment reference', f11: 1, viewedAccountNo: '50000000' }, { f1: 1, f3: 'TEST.US, Test Inc', f6: 'PLN', f7: 28, f8: -1000, f9: 1767222000000, f11: 6 }], [{ bucket: 'IKZE', accountId: 50000002 }]);
+  eq(cash.map((c) => c.type).join(), 'stock_purchase,deposit', 'cash operation types, sorted by time');
+  ok(!JSON.stringify(cash).includes('secret'), 'cash operations leave payment comments out');
+  eq(cash[0].bucket + cash[0].accountNo + cash[0].symbol, 'IKZE50000002TEST.US', 'cash operation account and symbol');
+  eq(cash[1].symbol, null, 'deposit has no symbol');
+
+  const [closed] = MAP.mapClosedPositions([{ f1: 7, f2: 8, f4: 'Test Inc', f5: 'TEST.US, Test Inc', f8: 1, f10: 1200, f11: 'PLN', f12: { f1: 15, f2: 1 }, f13: 1767222000000, f14: 10.5, f15: 1767312000000, f16: 11.5, f17: 1, f18: -100, f20: 1100, f26: { f1: 10000, f2: 11200 }, viewedAccountNo: '50000000' }], []);
+  eq(closed.symbol + closed.side + closed.accountNo, 'TEST.USbuy50000000', 'closed position identity');
+  near(closed.volume, 1.5, 'closed position volume');
+  near(closed.closeValue - closed.openValue, closed.grossPL, 'closed position gross result');
+  near(closed.netPL, 11, 'closed position net result');
+  eq(MAP.getWarnings().length, 0, 'known history rows raise no warning');
+}
+
+const capture = require('./capture.js');
+
+capture({ DEC, eq, near, ok, cat, vfield, strField, lenDelim, grpcFrame }).then(report);
+
+function report() {
 // ---- report --------------------------------------------------------------
 if (fails.length) {
   console.error(`\n${fails.length} FAILED:`);
@@ -215,3 +272,4 @@ if (fails.length) {
   process.exit(1);
 }
 console.log(`✓ all ${pass} assertions passed`);
+}

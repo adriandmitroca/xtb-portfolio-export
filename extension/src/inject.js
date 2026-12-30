@@ -19,7 +19,7 @@
   // Only these methods are teed/decoded. Everything else (esp. the high-rate
   // InstrumentQuoteService quote stream) is left completely untouched — teeing
   // and decoding that stream is what froze the page.
-  const ALLOW = /(SubscribePortfolioPositionGroups|GetAccountBalance|SubscribeInvestmentPlans|GetRetirementAccounts|GetCashOperations)/;
+  const ALLOW = /(SubscribePortfolioPositionGroups|GetAccountBalance|SubscribeInvestmentPlans|GetRetirementAccounts|SubscribePersonSummary|GetCashOperations|GetClosedPositions)/;
 
   function methodName(url) {
     const path = url.split('/').slice(3).join('/');
@@ -65,7 +65,7 @@
   }
 
   async function requestMessage(method, input) {
-    if (!/GetCashOperations/.test(method)) return null;
+    if (!/GetCashOperations|GetClosedPositions/.test(method)) return null;
     try {
       const body = new Uint8Array(await input.clone().arrayBuffer());
       return D().decode(D().dataFrames(body)[0].payload);
@@ -74,17 +74,15 @@
     }
   }
 
-  function post(method, decoded, account, request) {
+  function post(message) {
     try {
-      window.postMessage(
-        { source: 'xtb-export', kind: 'capture', method, decoded, account, request },
-        window.location.origin
-      );
+      window.postMessage({ source: 'xtb-export', ...message }, window.location.origin);
     } catch (e) {
       /* ignore */
     }
   }
 
+  let streams = 0;
   const origFetch = window.fetch;
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input && input.url;
@@ -95,7 +93,6 @@
     const account = tokenAccount(init, input) || localAccount();
     const requestPromise = requestMessage(method, input);
     const p = origFetch.apply(this, arguments);
-    if (account) (window.__XTB_DEBUG_ACN || (window.__XTB_DEBUG_ACN = {}))[method] = account.accountNo;
 
     return p.then((res) => {
       try {
@@ -104,21 +101,19 @@
         const dec = D();
         (async () => {
           const request = await requestPromise;
+          const stream = performance.timeOrigin + '-' + ++streams;
           const reader = b.getReader();
           let buf = new Uint8Array(0);
           let off = 0;
-          const decoded = [];
-          let total = 0;
           try {
-            while (total < 5_000_000) {
+            while (true) {
               const { done, value } = await reader.read();
               if (done) break;
-              total += value.length;
               const nb = new Uint8Array(buf.length + value.length);
               nb.set(buf);
               nb.set(value, buf.length);
               buf = nb;
-              let changed = false;
+              const decoded = [];
               while (buf.length - off >= 5) {
                 const flag = buf[off];
                 const len = (buf[off + 1] << 24) | (buf[off + 2] << 16) | (buf[off + 3] << 8) | buf[off + 4];
@@ -128,7 +123,6 @@
                 if ((flag & 0x80) === 0 && dec) {
                   try {
                     decoded.push(dec.decode(payload));
-                    changed = true;
                   } catch (e) {
                     /* skip frame */
                   }
@@ -138,13 +132,12 @@
                 buf = buf.slice(off);
                 off = 0;
               }
-              if (changed) {
-                post(method, decoded, account, request);
-                (window.__XTB_DEBUG || (window.__XTB_DEBUG = {}))[method] = decoded;
-              }
+              if (decoded.length) post({ kind: 'capture', method, decoded, account, request, stream });
             }
           } catch (e) {
             /* stream closed */
+          } finally {
+            post({ kind: 'end', stream });
           }
         })();
         return new Response(a, { status: res.status, statusText: res.statusText, headers: res.headers });

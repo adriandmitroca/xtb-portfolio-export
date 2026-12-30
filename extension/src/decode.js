@@ -40,10 +40,11 @@
     return result;
   }
 
-  // Printable = tab/lf/cr + printable ASCII + Latin-1 supplement. Kept ASCII-only
+  // Printable = tab/lf/cr + printable ASCII + Latin-1 supplement + Latin Extended-A
+  // (Polish and other European letters) + common punctuation. Kept ASCII-only
   // in source (escapes, no literal high chars) so the file is plain UTF-8 that
   // Chrome's content-script loader accepts.
-  const printable = (str) => /^[\t\n\r\x20-\x7e\xa0-\xff]*$/.test(str);
+  const printable = (str) => /^[\t\n\r\x20-\x7e\xa0-\u017f\u2010-\u2026\u20ac\u2122]*$/.test(str);
 
   // Generic protobuf -> plain object keyed "fN". Length-delimited fields are
   // decoded as string when valid printable UTF-8, else recursed as a nested

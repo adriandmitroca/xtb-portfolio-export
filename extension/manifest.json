@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_appName__",
   "version": "1.1.1",
+  "minimum_chrome_version": "111",
   "default_locale": "en",
   "description": "__MSG_appDesc__",
   "permissions": ["storage"],
@@ -20,7 +21,7 @@
     },
     {
       "matches": ["https://xstation5.xtb.com/*"],
-      "js": ["src/mappers.js", "src/export.js", "src/content.js"],
+      "js": ["src/cash-types.js", "src/mappers.js", "src/export.js", "src/content.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     }

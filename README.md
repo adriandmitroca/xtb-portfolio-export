@@ -26,13 +26,16 @@ pull your own numbers anymore. This gets them back.
 - **Positions** — with P&L, average cost, and each purchase lot (its date, size and result).
 - **IKE, IKZE and single-buy accounts**, kept separate.
 - **Investment plans**, with each holding's allocation, value and return.
-- **Dividends** (JSON) — the full history of payouts and withholding tax for every
+- **Dividends** — the full history of payouts and withholding tax for every
   account, including instruments you no longer hold.
+- **Cash operations** — deposits, interest, fees and trades since the account was opened.
+- **Closed positions**, with open and close price and result.
 - **Balances and a portfolio summary**: holdings plus free cash, per account and overall.
 - **Value over time**: one snapshot per day, saved locally, exportable as CSV.
 
-You can download a full JSON report, or CSV files for positions, plans and
-history. The interface is English and Polish, and follows your browser language.
+You can download a full JSON report, or CSV files for positions, plans,
+history, dividends, cash operations and closed positions. The interface is English
+and Polish, and follows your browser language.
 
 ## Install (unpacked)
 
@@ -65,6 +68,7 @@ them into JSON and CSV.
 extension/
   src/decode.js    gRPC-Web frame parser + generic protobuf decoder
   src/inject.js    fetch hook -> decode -> forward (tagged with the account)
+  src/cash-types.js  XTB's cash operation types
   src/mappers.js   field numbers -> named fields
   src/content.js   per-account store, auto-capture, popup bridge
   src/export.js    JSON / CSV builders
@@ -73,16 +77,13 @@ extension/
 ```
 
 The mappers check a few invariants: P&L equals value minus cost, equity equals
-market value plus free cash, plan total equals the sum of the plans, cash
-operations add up to the total xStation shows. If XTB
-renumbers a protobuf field, the broken invariant shows a warning in the popup
-instead of a silently wrong export.
+market value plus free cash, plan total equals the sum of the plans, each
+account's value matches the one xStation shows, and cash operations and closed
+positions add up to xStation's totals. If XTB
+renumbers a protobuf field, or an account is missed, the popup lists what is wrong
+instead of saving a silently wrong export.
 
-### Not captured yet
-
-Closed positions. They come from the same ipax API
-(`PortfolioClosedPositionService`); see [BACKLOG.md](BACKLOG.md). XTB's own
-terminal has a native Export for this data in the meantime.
+`capturedAt` is the time of the oldest data in the file, not of the download.
 
 ## Build & release
 
