@@ -50,13 +50,16 @@
 
       /* Bucket table: ruled rows, no fills, figures right-aligned. */
       .buckets { border-top: 1px solid var(--ink); border-bottom: 3px double var(--ink); margin-bottom: 16px; }
-      .brow { display: flex; align-items: baseline; gap: 8px; padding: 8px 2px; border-top: 1px solid var(--rule-soft); }
+      .brow { display: flex; align-items: baseline; gap: 8px; padding: 5px 2px; border-top: 1px solid var(--rule-soft); }
       .brow:first-child { border-top: 0; }
       .brow .bn { font-family: var(--serif); font-size: 13.5px; }
       .brow .cnt { font: 400 10px var(--mono); color: var(--muted); }
       .brow .bv { margin-left: auto; text-align: right; font-family: var(--mono); }
       .brow .bv .v { font-size: 12px; font-variant-numeric: tabular-nums; }
       .brow .bv .p { font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+      .income { display: flex; align-items: baseline; margin: -8px 2px 12px; font-size: 13.5px; }
+      .income .v { margin-left: auto; font: 12px var(--mono); font-variant-numeric: tabular-nums; }
 
       .empty { color: var(--muted); text-align: center; padding: 12px 4px 18px; line-height: 1.55; font-style: italic; }
 
@@ -76,18 +79,20 @@
       }
       .ghost:hover:not(:disabled) { background: #fff; border-color: var(--ink); }
       .ghost.wide { width: 100%; margin-top: 0; }
+      .sub { font: 600 9.5px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 1.1px; margin: 11px 0 -1px; }
       .hint { font: italic 11px var(--serif); color: var(--muted); text-align: center; margin: 8px 4px 2px; line-height: 1.4; }
-      .section { margin: 17px 0 8px; padding-top: 13px; border-top: 1px solid var(--rule); }
+      .section { margin: 12px 0 8px; padding-top: 11px; border-top: 1px solid var(--rule); }
 
       footer { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border-top: 3px double var(--ink); margin-top: 8px; }
       footer .note { font: italic 10.5px/1.4 var(--serif); color: var(--muted); }
-      .link { background: none; width: auto; padding: 0; color: var(--muted); font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.7px; margin-left: auto; text-decoration: underline; }
+      .link { background: none; width: auto; padding: 0; color: var(--muted); font: 600 10px var(--mono); text-transform: uppercase; letter-spacing: 0.7px; margin-left: auto; text-decoration: underline; white-space: nowrap; }
       .link:hover { color: var(--ink); }
       a { color: var(--oxblood); }
       .warn {
         background: rgba(122, 46, 42, 0.07); border-left: 3px solid var(--oxblood);
         color: var(--oxblood); font: 11.5px/1.4 var(--serif); padding: 8px 10px; margin-bottom: 13px;
       }
+      .warn ul { margin: 5px 0 0; padding-left: 15px; overflow-wrap: anywhere; }
 
       .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(244, 241, 234, 0.35); border-top-color: var(--paper); border-radius: 50%; animation: s 0.7s linear infinite; vertical-align: -2px; margin-right: 7px; }
       @keyframes s { to { transform: rotate(360deg); } }
@@ -109,10 +114,16 @@
 
       <div class="section" data-i18n="exportSection">Export</div>
       <button id="json" class="ghost wide" data-i18n="exportJson" data-i18n-title="tipJson">JSON</button>
+      <div class="sub" data-i18n="csvSection"></div>
       <div class="exports">
         <button id="csvPos" class="ghost" data-i18n="exportPositions" data-i18n-title="tipPositions">Positions</button>
         <button id="csvPlans" class="ghost" data-i18n="exportPlans" data-i18n-title="tipPlans">Plans</button>
         <button id="csvHist" class="ghost" data-i18n="exportHistory" data-i18n-title="tipHistory">History</button>
+      </div>
+      <div class="exports">
+        <button id="csvDiv" class="ghost" data-i18n="exportDividends" data-i18n-title="tipDividends">Dividends</button>
+        <button id="csvCash" class="ghost" data-i18n="exportCash" data-i18n-title="tipCash">Cash</button>
+        <button id="csvClosed" class="ghost" data-i18n="exportClosed" data-i18n-title="tipClosed">Closed</button>
       </div>
     </main>
 

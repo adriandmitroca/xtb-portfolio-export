@@ -14,11 +14,11 @@ server, makes no network calls of its own, and sends your data nowhere.
 While you are signed in to `https://xstation5.xtb.com/`, the extension reads the
 portfolio data the page already loads over XTB's own API (`ipax.xtb.com`,
 gRPC-Web): open positions, account balances, IKE/IKZE holdings, investment
-plans, and cash operations. Of the cash operations, only dividends and the taxes
-and fees on them are kept.
+plans, the list of your accounts with their values, cash operations, and closed
+positions. Payment references in the descriptions of cash operations are dropped.
 
-To load the full dividend history, **Capture portfolio** opens the History view
-in xStation, picks the whole date range and pages through the list.
+To load the full history, **Capture portfolio** opens the History view in
+xStation, picks the whole date range and pages through the lists.
 
 To label each capture with the right account (IKE, IKZE, or main), it reads one
 thing from the request's session token — the account-number claim — in memory.

@@ -10,6 +10,9 @@
   const warnEl = $('warn');
   const captureBtn = $('capture');
   const histBtn = $('csvHist');
+  const divBtn = $('csvDiv');
+  const cashBtn = $('csvCash');
+  const closedBtn = $('csvClosed');
   const exportBtns = [$('json'), $('csvPos'), $('csvPlans')];
 
   const t = (k) => chrome.i18n.getMessage(k) || k;
@@ -45,13 +48,20 @@
     });
   }
 
+  function setHistoryEnabled(s) {
+    histBtn.disabled = !(s && s.historyCount > 0);
+    divBtn.disabled = !(s && s.dividends && s.dividends.count > 0);
+    cashBtn.disabled = !(s && s.cashOperationsCount > 0);
+    closedBtn.disabled = !(s && s.closedPositionsCount > 0);
+  }
+
   function setExportsEnabled(on) {
     exportBtns.forEach((b) => (b.disabled = !on));
   }
 
   function showWarnings(list) {
     if (list && list.length) {
-      warnEl.textContent = t('schemaWarning');
+      warnEl.innerHTML = esc(t('exportWarning')) + '<ul>' + list.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul>';
       warnEl.hidden = false;
     } else {
       warnEl.hidden = true;
@@ -64,7 +74,7 @@
       '<div class="empty">' + esc(t('offSite')) + '<br><a href="' + XSTATION + '" target="_blank">' + esc(t('openXstation')) + '</a></div>';
     captureBtn.disabled = true;
     setExportsEnabled(false);
-    histBtn.disabled = true;
+    setHistoryEnabled(null);
   }
 
   function renderSummary(s) {
@@ -74,7 +84,7 @@
     const names = Object.keys(buckets);
     const hasData = names.length > 0;
     setExportsEnabled(hasData);
-    histBtn.disabled = !(s && s.historyCount > 0);
+    setHistoryEnabled(s);
     captureBtn.disabled = false;
 
     if (!hasData) {
@@ -100,7 +110,10 @@
     contentEl.innerHTML =
       '<div class="hero"><div class="label">' + esc(t('portfolioValue')) + '</div><div class="value">' + money(total.value != null ? total.value : total.marketValue) +
       '</div><div class="pl ' + cls(total.netPL) + '"><span>' + (total.netPL >= 0 ? '▲' : '▼') + ' ' + signed(total.netPL) +
-      '</span><span class="pct">' + pct(tp) + '</span></div></div><div class="buckets">' + rows + '</div>';
+      '</span><span class="pct">' + pct(tp) + '</span></div></div><div class="buckets">' + rows + '</div>' +
+      (s.dividends && s.dividends.count
+        ? '<div class="income"><span>' + esc(t('dividendsYear')) + '</span><span class="v">' + money(s.dividends.last12Months) + '</span></div>'
+        : '');
   }
 
   async function refresh() {
@@ -117,7 +130,7 @@
     if (!tab) return;
     captureBtn.disabled = true;
     setExportsEnabled(false);
-    histBtn.disabled = true;
+    setHistoryEnabled(null);
     captureBtn.innerHTML = '<span class="spin"></span>' + esc(t('capturing'));
     const resp = await send(tab.id, 'xtb-capture-all');
     captureBtn.textContent = t('capture');
@@ -136,6 +149,9 @@
   $('json').onclick = () => doExport('xtb-export-json');
   $('csvPos').onclick = () => doExport('xtb-export-positions');
   $('csvPlans').onclick = () => doExport('xtb-export-plans');
+  divBtn.onclick = () => doExport('xtb-export-dividends');
+  cashBtn.onclick = () => doExport('xtb-export-cash');
+  closedBtn.onclick = () => doExport('xtb-export-closed');
   histBtn.onclick = () => doExport('xtb-export-history');
   $('clear').onclick = async () => {
     const tab = await activeTab();

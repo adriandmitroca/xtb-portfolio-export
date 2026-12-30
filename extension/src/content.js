@@ -12,14 +12,19 @@
   const HKEY = 'xtbExport:history';
   const HISTORY_MAX = 400;
 
-  const state = { retirement: [], caps: {}, dividends: null, history: [] };
-  const cashQueries = new Map();
+  const state = { retirement: [], caps: {}, person: null, cash: null, closed: null, history: [] };
+  const openStreams = new Map();
+  const historyQueries = new Map();
+  let storageFailed = false;
 
   const capKey = (method, account) => method + '|' + (account ? account.accountNo : 'unknown');
 
   function persist() {
     try {
-      chrome.storage.local.set({ [KEY]: { retirement: state.retirement, caps: state.caps, dividends: state.dividends }, [HKEY]: state.history });
+      const { history, ...captured } = state;
+      chrome.storage.local.set({ [KEY]: captured, [HKEY]: history }, () => {
+        storageFailed = !!chrome.runtime.lastError;
+      });
     } catch (e) {
       /* storage unavailable */
     }
@@ -43,7 +48,9 @@
         if (s) {
           state.retirement = s.retirement || [];
           state.caps = s.caps || {};
-          state.dividends = s.dividends || null;
+          state.person = s.person || null;
+          state.cash = s.cash || null;
+          state.closed = s.closed || null;
         }
         state.history = (r && r[HKEY]) || [];
         cb();
@@ -56,33 +63,67 @@
   window.addEventListener('message', (ev) => {
     if (ev.source !== window) return;
     const d = ev.data;
-    if (!d || d.source !== 'xtb-export' || d.kind !== 'capture') return;
-    ingest(d.method, d.decoded, d.account, d.request);
+    if (!d || d.source !== 'xtb-export') return;
+    if (d.kind === 'end') openStreams.delete(d.stream);
+    if (d.kind === 'capture') ingest(d.method, d.decoded, d.account, d.request, d.stream);
   });
 
-  function ingestCash(key, frames, account, request) {
+  const HISTORY = {
+    cash: {
+      tab: ['Operacje got\u00f3wkowe', 'Cash operations'],
+      feature: 'xs6-cash-operations-feature',
+      pageSize: 'f5',
+      page: 'f6',
+      amount: 'f8',
+      drop: ['f5', 'f10'],
+    },
+    closed: {
+      tab: ['Zamkni\u0119te pozycje', 'Closed positions'],
+      feature: 'xs6-closed-positions-feature',
+      pageSize: 'f4',
+      page: 'f5',
+      amount: 'f20',
+      drop: ['f7', 'f21'],
+    },
+  };
+
+  function ingestHistory(kind, part, frames, account, request) {
     if (!request) return;
-    const { f2: to, f5: pageSize, f6: page, ...filter } = request;
-    const id = JSON.stringify(filter);
-    if (!cashQueries.has(id)) cashQueries.set(id, { from: request.f1, ops: {}, total: null, done: false, account });
-    const query = cashQueries.get(id);
-    const message = frames[frames.length - 1] || {};
-    if (key === 'cashTotal') {
+    const table = HISTORY[kind];
+    const plain = part === 'Total' ? ['f1', 'f2'] : ['f1', 'f2', table.pageSize, table.page];
+    if (Object.keys(request).some((f) => !plain.includes(f))) return;
+    const id = kind + request.f1;
+    if (!historyQueries.has(id)) historyQueries.set(id, { kind, from: request.f1, rows: {}, total: null, done: false, account });
+    const query = historyQueries.get(id);
+    const message = frames[frames.length - 1];
+    if (part === 'Total') {
       query.total = MAP.money(message.f1);
       return;
     }
-    const ops = [].concat(message.f1 || []);
-    for (const op of ops) query.ops[op.f1] = op;
+    const rows = [].concat(message.f1 || []);
+    for (const row of rows) query.rows[row.f1] = row;
     if (message.f2 || message.f3) query.xtbWarning = true;
-    if (ops.length < pageSize) query.done = true;
+    if (rows.length < request[table.pageSize]) query.done = true;
   }
 
-  function ingest(method, frames, account, request) {
+  const hasPlans = (f) => f.f1 && f.f1.f1 && f.f1.f1.f1;
+
+  function ingest(method, frames, account, request, stream) {
     const key = MAP.match(method);
-    if (key === 'cashOperations' || key === 'cashTotal') return ingestCash(key, frames, account, request);
+    const history = key.match(/^(cash|closed)(Page|Total)$/);
+    if (history) return ingestHistory(history[1], history[2], frames, account, request);
+    if (key === 'person') {
+      state.person = frames[frames.length - 1];
+      return;
+    }
     if (key === 'retirement') state.retirement = MAP.mapRetirementAccounts(frames);
     if (key === 'positions' || key === 'savings' || key === 'balance') {
-      state.caps[capKey(method, account)] = { method, key, account: account || null, frames, receivedAt: new Date().toISOString() };
+      let latest = (openStreams.get(stream) || []).concat(frames);
+      if (key === 'positions') latest = [{ f2: MAP.mergeGroups(latest) }];
+      else if (key === 'savings' && latest.some(hasPlans)) latest = latest.filter(hasPlans).slice(-1);
+      else latest = latest.slice(-1);
+      openStreams.set(stream, latest);
+      state.caps[capKey(method, account)] = { method, key, account: account || null, stream, frames: latest, receivedAt: new Date().toISOString() };
     }
     schedulePersist();
   }
@@ -103,25 +144,60 @@
     }
   }
 
+  const STALE_MS = 10 * 60 * 1000;
+
+  function warnAboutGaps(accounts, buckets, times) {
+    if (storageFailed) MAP.warn('storage: Chrome could not save the captured data');
+    if (!accounts.length) MAP.warn('accounts: xStation account list was not captured');
+
+    const newest = Math.max(...times.map((t) => t.at));
+    for (const t of times)
+      if (newest - t.at > STALE_MS) MAP.warn(t.bucket + ': older data than the rest, from ' + new Date(t.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
+
+    const expected = {};
+    for (const a of accounts) for (const [bucket, value] of Object.entries(a.values)) expected[bucket] = (expected[bucket] || 0) + value;
+    for (const [bucket, value] of Object.entries(expected)) {
+      if (!buckets[bucket]) MAP.warn(bucket + ': not captured, xStation shows ' + MAP.round(value));
+      else if (Math.abs(buckets[bucket].value - value) > Math.max(5, value * 0.02))
+        MAP.warn(bucket + ': exported value ' + buckets[bucket].value + ' differs from xStation ' + MAP.round(value));
+    }
+    if (new Set(accounts.filter((a) => Object.keys(a.values).length).map((a) => a.currency)).size > 1)
+      MAP.warn('summary: accounts in different currencies are added together');
+
+    for (const [name, table] of [['cash operations and dividends', state.cash], ['closed positions', state.closed]]) {
+      if (!table) MAP.warn(name + ': history was not captured');
+      else if (table.problem) MAP.warn(name + ': ' + table.problem);
+    }
+  }
+
   function buildSnapshot() {
     MAP.resetWarnings();
+    const accounts = MAP.mapPersonSummary(state.person);
     const positions = [];
     const balances = [];
+    const times = [];
     let savings = null;
 
     for (const rec of Object.values(state.caps)) {
       const accountNo = rec.account && rec.account.accountNo;
       const bucket = bucketOf(accountNo);
-      if (rec.key === 'positions') MAP.mapPositions(rec.frames).forEach((p) => positions.push({ bucket, accountNo, ...p }));
-      else if (rec.key === 'balance') balances.push({ bucket, accountNo, ...MAP.mapBalance(rec.frames) });
-      else if (rec.key === 'savings') savings = MAP.mapSavings(rec.frames, accountCurrency());
+      const at = openStreams.has(rec.stream) ? Date.now() : Date.parse(rec.receivedAt);
+      if (rec.key === 'positions') {
+        const rows = MAP.mapPositions(rec.frames);
+        rows.forEach((p) => positions.push({ bucket, accountNo, ...p }));
+        if (rows.length) times.push({ bucket, at });
+      } else if (rec.key === 'balance') {
+        balances.push({ bucket, accountNo, ...MAP.mapBalance(rec.frames) });
+        times.push({ bucket, at });
+      } else if (rec.key === 'savings') {
+        savings = MAP.mapSavings(rec.frames, accountCurrency());
+        if (savings.plans.length) times.push({ bucket: 'Investment Plans', at });
+      }
     }
-
-    const div = state.dividends;
-    if (!div) MAP.warn('dividends: cash operation history was not captured');
-    else if (div.problem) MAP.warn('dividends: ' + div.problem);
+    for (const a of accounts) if (a.values['My Transactions']) balances.push({ bucket: 'My Transactions', accountNo: a.accountNo, ...a.balance });
 
     const agg = {};
+    for (const bal of balances) if (bal.equity) agg[bal.bucket] = { marketValue: 0, cost: 0, netPL: 0, positions: 0 };
     for (const p of positions) {
       const b = (agg[p.bucket] = agg[p.bucket] || { marketValue: 0, cost: 0, netPL: 0, positions: 0 });
       b.marketValue += p.marketValue || 0;
@@ -161,8 +237,12 @@
       total.netPL += v.netPL;
     }
 
+    warnAboutGaps(accounts, buckets, times);
+    const cash = Object.values((state.cash && state.cash.rows) || {});
+    const closed = Object.values((state.closed && state.closed.rows) || {});
+
     return {
-      capturedAt: new Date().toISOString(),
+      capturedAt: new Date(Math.min(Date.now(), ...times.map((t) => t.at))).toISOString(),
       origin: location.origin,
       summary: {
         buckets,
@@ -178,7 +258,9 @@
       positions,
       balances,
       investmentPlans: savings,
-      dividends: div ? MAP.mapDividends(Object.values(div.ops), state.retirement) : [],
+      dividends: MAP.mapDividends(cash, state.retirement),
+      cashOperations: MAP.mapCashOperations(cash, state.retirement),
+      closedPositions: MAP.mapClosedPositions(closed, state.retirement),
       warnings: MAP.getWarnings(),
     };
   }
@@ -200,15 +282,27 @@
       historyCount: (state.history || []).length,
       warnings: snap.warnings,
       capturedAt: snap.capturedAt,
+      dividends: recentDividends(snap.dividends),
+      cashOperationsCount: snap.cashOperations.length,
+      closedPositionsCount: snap.closedPositions.length,
     };
+  }
+
+  function recentDividends(rows) {
+    const since = new Date();
+    since.setFullYear(since.getFullYear() - 1);
+    const from = since.toISOString().slice(0, 10);
+    const net = rows.filter((d) => d.paidOn > from).reduce((s, d) => s + d.net, 0);
+    return { count: rows.length, last12Months: MAP.round(net) };
   }
 
   // ---- History (#2): one snapshot per day, for value-over-time analysis ---
   function recordHistory() {
     const snap = buildSnapshot();
     if (!Object.keys(snap.summary.buckets).length) return; // nothing captured yet
-    const day = snap.capturedAt.slice(0, 10);
-    const entry = { date: day, ts: snap.capturedAt, total: snap.summary.total, buckets: snap.summary.buckets };
+    const now = new Date().toISOString();
+    const day = now.slice(0, 10);
+    const entry = { date: day, ts: now, total: snap.summary.total, buckets: snap.summary.buckets };
     state.history = (state.history || []).filter((e) => e.date !== day);
     state.history.push(entry);
     state.history.sort((a, b) => (a.ts < b.ts ? -1 : 1));
@@ -285,44 +379,72 @@
 
   const WHOLE_HISTORY_FROM = Date.UTC(2007, 0, 1);
 
-  async function readCashHistory() {
-    cashQueries.clear();
-    const TABS = '.history-control button';
+  const TABS = '.history-control button';
+
+  async function openTab(table) {
+    const dateButton = () => deepQuery(table.feature + ' pds-datepicker-input-from button');
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await clickWhenReady(TABS, table.tab);
+      const button = await waitFor(dateButton, 3000);
+      if (button) return button;
+    }
+    throw new Error('could not open ' + table.tab[1] + ' in xStation');
+  }
+
+  async function openHistory() {
+    const start = deepFindByText('Start', SIDEBAR_MAX) || deepFindByText('Home', SIDEBAR_MAX);
+    if (start) start.click();
     const entry = await waitFor(() => deepQuery(TABS) || deepQuery('.tile-title, .layout-item-tabs-header-tab', ['Historia', 'History', 'Historia konta', 'Account history']));
     if (!entry) throw new Error('could not find the History view in xStation');
     entry.click();
-    await clickWhenReady(TABS, ['Zamkni\u0119te pozycje', 'Closed positions']);
-    await clickWhenReady(TABS, ['Operacje got\u00f3wkowe', 'Cash operations']);
-    await clickWhenReady('xs6-cash-operations-feature pds-datepicker-input-from button');
-    await clickWhenReady('pds-action-list-item', ['Wszystko', 'All']);
-    const query = await waitFor(() => [...cashQueries.values()].find((q) => q.from < WHOLE_HISTORY_FROM && q.total !== null));
-    if (!query) throw new Error('the full date range did not load');
-
-    const count = () => Object.keys(query.ops).length;
-    while (!query.done) {
-      const before = count();
-      const loader = await waitFor(() => deepQuery('xs6-cash-operations-feature tr pds-loader'));
-      if (!loader) break;
-      loader.closest('tr').dispatchEvent(new Event('visible'));
-      if (!(await waitFor(() => query.done || count() > before))) break;
-    }
-
-    const ops = Object.values(query.ops);
-    const sum = MAP.round(ops.reduce((s, op) => s + MAP.money(op.f8), 0));
-    let problem = null;
-    if (!query.done) problem = 'history stopped loading after ' + ops.length + ' cash operations';
-    else if (Math.abs(sum - query.total) > 0.005) problem = 'cash operations do not add up to the xStation total - history may be incomplete';
-    else if (query.xtbWarning) problem = 'xStation reported that the history may be incomplete';
-    const merged = { ...(state.dividends && state.dividends.ops) };
-    for (const op of ops.filter(MAP.isDividend)) merged[op.f1] = { ...op, viewedAccountNo: query.account && query.account.accountNo };
-    return { ops: merged, problem };
   }
 
-  async function captureDividends() {
-    try {
-      state.dividends = await readCashHistory();
-    } catch (e) {
-      state.dividends = { ops: {}, ...state.dividends, problem: 'history not refreshed: ' + e.message };
+  async function readHistory(kind) {
+    const table = HISTORY[kind];
+    historyQueries.clear();
+    await openTab(kind === 'cash' ? HISTORY.closed : HISTORY.cash);
+    (await openTab(table)).click();
+    await clickWhenReady('pds-action-list-item', ['Wszystko', 'All']);
+    const count = (q) => Object.keys(q.rows).length;
+    const ready = (q) => q.kind === kind && q.from < WHOLE_HISTORY_FROM && (q.total !== null || (q.done && !count(q)));
+    const query = await waitFor(() => [...historyQueries.values()].find(ready));
+    if (!query) throw new Error('the full date range did not load');
+
+    while (!query.done) {
+      const before = count(query);
+      const loader = await waitFor(() => query.done || deepQuery(table.feature + ' tr pds-loader'));
+      if (query.done || !loader) break;
+      loader.closest('tr').dispatchEvent(new Event('visible'));
+      if (!(await waitFor(() => query.done || count(query) > before))) break;
+    }
+
+    const rows = Object.values(query.rows);
+    const sum = MAP.round(rows.reduce((s, row) => s + MAP.money(row[table.amount]), 0));
+    let problem = null;
+    if (!query.done) problem = 'history stopped loading after ' + rows.length + ' rows';
+    else if (Math.abs(sum - (query.total || 0)) > 0.005) problem = 'rows do not add up to the xStation total, history may be incomplete';
+    else if (query.xtbWarning) problem = 'xStation reported that the history may be incomplete';
+    const merged = { ...(state[kind] && state[kind].rows) };
+    for (const row of rows) merged[row.f1] = { ...slim(kind, row), viewedAccountNo: query.account && query.account.accountNo };
+    return { rows: merged, problem };
+  }
+
+  function slim(kind, row) {
+    const copy = { ...row };
+    for (const f of HISTORY[kind].drop) if (f !== 'f10' || !MAP.isDividend(row)) delete copy[f];
+    return copy;
+  }
+
+  async function captureHistory() {
+    let failure = null;
+    await openHistory().catch((e) => (failure = e));
+    for (const kind of ['closed', 'cash']) {
+      try {
+        if (failure) throw failure;
+        state[kind] = await readHistory(kind).catch(() => readHistory(kind));
+      } catch (e) {
+        state[kind] = { rows: {}, ...state[kind], problem: 'history not refreshed: ' + e.message };
+      }
     }
     persist();
   }
@@ -350,21 +472,19 @@
           await sleep(dwell);
         }
       }
-      const start = deepFindByText('Start', SIDEBAR_MAX) || deepFindByText('Home', SIDEBAR_MAX);
-      if (start) start.click();
-      await captureDividends();
+      await captureHistory();
     } finally {
       capturing = false;
     }
   }
 
   // ---- Exports (run in page context so downloads work) -------------------
-  const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const stamp = (at) => (at || new Date().toISOString()).replace(/[:.]/g, '-').slice(0, 19);
 
   function exportJSON() {
     const snap = buildSnapshot();
     snap.history = state.history || [];
-    EXP.download('xtb-portfolio-' + stamp() + '.json', EXP.toJSON(snap), 'application/json');
+    EXP.download('xtb-portfolio-' + stamp(snap.capturedAt) + '.json', EXP.toJSON(snap), 'application/json');
   }
 
   function exportPositionsCSV() {
@@ -409,6 +529,13 @@
     return true;
   }
 
+  function exportRowsCSV(field, name) {
+    const rows = buildSnapshot()[field];
+    if (!rows.length) return false;
+    EXP.download('xtb-' + name + '-' + stamp() + '.csv', EXP.toCSV(rows), 'text/csv');
+    return true;
+  }
+
   function exportHistoryCSV() {
     const rows = historyRows();
     if (!rows.length) return false;
@@ -419,7 +546,9 @@
   function doClear() {
     state.retirement = [];
     state.caps = {};
-    state.dividends = null;
+    state.person = null;
+    state.cash = null;
+    state.closed = null;
     persist();
   }
 
@@ -446,6 +575,15 @@
           return false;
         case 'xtb-export-plans':
           reply({ ok: exportPlansCSV() });
+          return false;
+        case 'xtb-export-dividends':
+          reply({ ok: exportRowsCSV('dividends', 'dividends') });
+          return false;
+        case 'xtb-export-cash':
+          reply({ ok: exportRowsCSV('cashOperations', 'cash-operations') });
+          return false;
+        case 'xtb-export-closed':
+          reply({ ok: exportRowsCSV('closedPositions', 'closed-positions') });
           return false;
         case 'xtb-export-history':
           reply({ ok: exportHistoryCSV() });

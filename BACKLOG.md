@@ -7,14 +7,6 @@
       listing). Kills two birds: marketing + privacy-policy hosting. _Deferred
       2026-07-25; do after the first release._
 
-## Deferred — closed positions
-
-`PortfolioClosedPositionService/GetClosedPositions` (+ `GetClosedPositionsNetProfit`)
-loads in the xStation History view, in the top frame, next to the cash
-operations the dividend export already reads. `readCashHistory` in `content.js`
-is the pattern to follow: open the tab, pick the full date range, page through
-the list, check the sum against the net-profit total.
-
 ## Refactors (deferred from /simplify — behavior-affecting, not worth the risk pre-1.0)
 
 - **Opaque bucket IDs.** `content.js` uses English display strings (`My
